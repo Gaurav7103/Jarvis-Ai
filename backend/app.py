@@ -20,9 +20,13 @@ app.config["SECRET_KEY"] = os.getenv("FLASK_SECRET_KEY", "CHANGE_THIS_SECRET_KEY
 app.config["MAX_CONTENT_LENGTH"] = 100 * 1024 * 1024
 CORS(app)
 
-DB_PATH = BASE_DIR / "jarvis.db"
+# ✅ Render Persistent Disk Support
+DATA_DIR = Path("/var/data")
+if DATA_DIR.exists():
+    DB_PATH = DATA_DIR / "jarvis.db"
+else:
+    DB_PATH = BASE_DIR / "jarvis.db"
 
-# ✅ Cloud detection (os import ke baad)
 IS_CLOUD = os.getenv("RENDER") is not None
 
 
@@ -81,7 +85,7 @@ def init_db():
     )""")
     conn.commit()
     conn.close()
-    print("✅ Database initialized / migrated")
+    print(f"✅ Database initialized / migrated at {DB_PATH}")
 
 
 init_db()
@@ -270,7 +274,6 @@ def find_installed_app(app_name):
 def open_app_or_website(query):
     query_lower = query.lower().strip()
 
-    # ✅ Local PC par installed apps search karo
     if not IS_CLOUD:
         matches = find_installed_app(query_lower)
         if len(matches) == 1:
@@ -313,9 +316,7 @@ def execute_command(msg):
     if m == "date":
         return datetime.datetime.now().strftime("📅 %B %d, %Y")
 
-    # ✅ Cloud par Windows/system commands block karo
     if IS_CLOUD and (m.startswith(("open ", "play ", "search ")) or any(k in m for k in ["shutdown", "restart", "lock", "windows media player", "wmp"])):
-        # Sirf website link nikaalne do
         if m.startswith("open "):
             return open_app_or_website(m[5:].strip())
         return "⚠️ Yeh system/app commands sirf local PC par kaam karte hain. Cloud version mein chat, image, aur document analysis kaam karta hai."
