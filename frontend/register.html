@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SAMYRA Register</title>
+<style>
+*{box-sizing:border-box}
+body{ font-family: 'Segoe UI', Arial; background: #09090b; background-image: radial-gradient(circle at 80% 20%, rgba(0, 212, 255, 0.15), transparent 30%), radial-gradient(circle at 20% 80%, rgba(123, 47, 247, 0.15), transparent 30%); color:#f8fafc; min-height:100vh; display:flex; align-items:center; justify-content:center; margin:0; padding:20px; }
+.box{ width:100%; max-width:400px; background:rgba(255, 255, 255, 0.03); padding:40px 30px; border:1px solid rgba(255, 255, 255, 0.1); border-radius:24px; backdrop-filter: blur(16px); box-shadow:0 25px 50px -12px rgba(0,0,0,0.8); }
+h2{text-align:center;margin-top:0; font-weight:700; letter-spacing: -0.5px;}
+input{ width:100%; padding:14px 16px; margin:8px 0; border:1px solid rgba(255,255,255,0.1); border-radius:12px; background:rgba(0,0,0,0.3); color:white; font-size:15px; transition: all 0.3s; }
+input:focus { outline: none; border-color: #00d4ff; box-shadow: 0 0 15px rgba(0, 212, 255, 0.3); background:rgba(0,0,0,0.5); }
+button{ width:100%; padding:14px; margin-top:15px; background:linear-gradient(135deg, #00d4ff, #7b2ff7); color:white; border:0; border-radius:12px; font-weight:bold; font-size:16px; cursor:pointer; transition: all 0.3s; box-shadow: 0 4px 15px rgba(0, 212, 255, 0.4); }
+button:hover { transform: translateY(-2px); box-shadow: 0 8px 25px rgba(123, 47, 247, 0.6); }
+.link{text-align:center;display:block;margin-top:20px;color:#a78bfa;text-decoration:none;font-size:14px; transition: 0.3s;}
+.link:hover { text-shadow: 0 0 10px rgba(167, 139, 250, 0.5); }
+.msg{text-align:center;color:#fca5a5;font-size:13px;min-height:20px;margin-top:12px;}
+</style></head>
+<body><main class="box"><h2>✨ Create SAMYRA Account</h2>
+<input id="username" autocomplete="username" placeholder="Choose username">
+<input id="email" type="email" autocomplete="email" placeholder="Email address (OTP recovery)">
+<input id="mobile" type="tel" autocomplete="tel" placeholder="Mobile number (with country code)">
+<input id="password" type="password" autocomplete="new-password" placeholder="Password (minimum 8 characters)">
+<input id="confirm" type="password" autocomplete="new-password" placeholder="Confirm password">
+<button onclick="registerUser()">Create Account</button><div id="msg" class="msg"></div><a class="link" href="/loginpage">Already registered? Login</a></main>
+<script>
+async function registerUser(){const username=document.getElementById('username').value.trim(),email=document.getElementById('email').value.trim(),mobile=document.getElementById('mobile').value.trim(),password=document.getElementById('password').value,confirm=document.getElementById('confirm').value,msg=document.getElementById('msg');if(!username||!email||!mobile||!password||!confirm){msg.textContent='Please fill all fields';return;}if(password!==confirm){msg.textContent='Passwords do not match';return;}if(password.length<8){msg.textContent='Password must be at least 8 characters';return;}try{const r=await fetch('/register',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username,email,mobile,password})});const d=await r.json();if(r.ok&&d.reply==='success'){alert('Account created successfully. Please login.');window.location.href='/loginpage';}else msg.textContent=d.reply||'Registration failed';}catch(e){msg.textContent='Server connection failed.';}}
+</script></body></html>

@@ -1,0 +1,28 @@
+# Python cache
+__pycache__/
+*.py[cod]
+*.pyo
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Secrets & Env (CRITICAL - never upload)
+.env
+*.env
+!.env.example
+
+# Local Database
+*.db
+*.sqlite3
+jarvis.db
+
+# Logs
+*.log
+
+# OS & IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Forgot Password - SAMYRA</title>
+<style>
+*{box-sizing:border-box}
+body{ font-family: 'Segoe UI', Arial; background: #09090b; background-image: radial-gradient(circle at 50% 0%, rgba(123, 47, 247, 0.2), transparent 40%); color:#f8fafc; min-height:100vh; display:flex; align-items:center; justify-content:center; margin:0; padding:20px; }
+.box{ width:100%; max-width:400px; background:rgba(255, 255, 255, 0.03); padding:40px 30px; border:1px solid rgba(255, 255, 255, 0.1); border-radius:24px; backdrop-filter: blur(16px); box-shadow:0 25px 50px -12px rgba(0,0,0,0.8); }
+h2{text-align:center;margin:0 0 10px; font-weight:700;}
+.hint{text-align:center;color:#94a3b8;font-size:13px;margin-bottom:20px;}
+input{ width:100%; padding:14px 16px; margin:8px 0; border:1px solid rgba(255,255,255,0.1); border-radius:12px; background:rgba(0,0,0,0.3); color:white; font-size:15px; transition: all 0.3s; }
+input:focus { outline: none; border-color: #7b2ff7; box-shadow: 0 0 15px rgba(123, 47, 247, 0.3); background:rgba(0,0,0,0.5); }
+button{ width:100%; padding:14px; margin-top:15px; background:linear-gradient(135deg, #7b2ff7, #00d4ff); color:white; border:0; border-radius:12px; font-weight:bold; font-size:15px; cursor:pointer; transition: all 0.3s; box-shadow: 0 4px 15px rgba(123, 47, 247, 0.4); }
+button:hover { transform: translateY(-2px); box-shadow: 0 8px 25px rgba(0, 212, 255, 0.6); }
+.secondary{ background:rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.1); box-shadow: none; margin-top: 8px; }
+.secondary:hover { background:rgba(255,255,255,0.1); box-shadow: none; }
+.hidden{display:none;}
+.msg{min-height:22px;text-align:center;color:#fca5a5;font-size:13px;margin-top:15px;}
+.link{display:block;text-align:center;color:#00d4ff;margin-top:20px;text-decoration:none;font-size:14px; transition: 0.3s;}
+.link:hover { text-shadow: 0 0 10px rgba(0, 212, 255, 0.5); }
+</style></head>
+<body><main class="box"><h2>🔐 Forgot Password</h2><div class="hint">OTP will be sent to the email registered with your account.</div>
+<section id="step1"><input id="identifier" placeholder="Username / Email / Mobile number"><button onclick="sendOtp()">Send OTP</button></section>
+<section id="step2" class="hidden"><input id="otp" inputmode="numeric" maxlength="6" placeholder="Enter 6-digit OTP"><button onclick="verifyOtp()">Verify OTP</button><button class="secondary" onclick="sendOtp()">Resend OTP</button></section>
+<section id="step3" class="hidden"><input id="newPassword" type="password" autocomplete="new-password" placeholder="New password (min 8 characters)"><input id="confirmPassword" type="password" autocomplete="new-password" placeholder="Confirm new password"><button onclick="resetPassword()">Update Password</button></section>
+<div id="msg" class="msg"></div><a class="link" href="/loginpage">Back to Login</a></main>
+<script>
+let resetToken='';const $=id=>document.getElementById(id);function message(t,ok=false){$('msg').style.color=ok?'#86efac':'#fca5a5';$('msg').textContent=t;}
+async function post(url,data){const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});const d=await r.json();if(!r.ok)throw new Error(d.reply||'Request failed');return d;}
+async function sendOtp(){const identifier=$('identifier').value.trim();if(!identifier){message('Enter username, email or mobile');return;}try{const d=await post('/forgot-password/send-otp',{identifier});$('step2').classList.remove('hidden');message(d.reply,true);}catch(e){message(e.message);}}
+async function verifyOtp(){const identifier=$('identifier').value.trim(),otp=$('otp').value.trim();if(!/^\d{6}$/.test(otp)){message('Enter 6-digit OTP');return;}try{const d=await post('/forgot-password/verify-otp',{identifier,otp});resetToken=d.reset_token;$('step3').classList.remove('hidden');$('step2').classList.add('hidden');message('OTP verified. Set new password.',true);}catch(e){message(e.message);}}
+async function resetPassword(){const identifier=$('identifier').value.trim(),password=$('newPassword').value,confirm=$('confirmPassword').value;if(password.length<8){message('Password must be at least 8 characters');return;}if(password!==confirm){message('Passwords do not match');return;}try{const d=await post('/forgot-password/reset',{identifier,reset_token:resetToken,password});message(d.reply+' Redirecting...',true);setTimeout(()=>window.location.href='/loginpage',1600);}catch(e){message(e.message);}}
+</script></body></html>
