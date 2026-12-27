@@ -22,6 +22,9 @@ CORS(app)
 
 DB_PATH = BASE_DIR / "jarvis.db"
 
+# ✅ Cloud detection (os import ke baad)
+IS_CLOUD = os.getenv("RENDER") is not None
+
 
 def connect():
     conn = sqlite3.connect(str(DB_PATH), timeout=15)
@@ -159,23 +162,25 @@ def speak_female_hindi(text, voice_name="swara"):
         asyncio.set_event_loop(loop)
         audio_file = loop.run_until_complete(_speak())
         loop.close()
-        import pygame
-        pygame.mixer.init()
-        pygame.mixer.music.load(audio_file)
-        pygame.mixer.music.play()
-        while pygame.mixer.music.get_busy():
-            time.sleep(0.05)
-        pygame.mixer.music.unload()
+        try:
+            import pygame
+            pygame.mixer.init()
+            pygame.mixer.music.load(audio_file)
+            pygame.mixer.music.play()
+            while pygame.mixer.music.get_busy():
+                time.sleep(0.05)
+            pygame.mixer.music.unload()
+        except Exception:
+            pass
         os.unlink(audio_file)
         return True
     except Exception as e:
         print(f"TTS error: {e}")
         return False
 
-# ================= CLOUD AI SETUP (GROQ) — FIXED FOR OFFLINE =================
+# ================= CLOUD AI SETUP (GROQ) =================
 def groq_stream(prompt):
     api_key = os.getenv("GROQ_API_KEY")
-    # Agar API key nahi hai YA internet nahi hai -> turant Ollama pe jao
     if not api_key or not is_internet_available():
         print("⚠️ Groq skipped (no key or offline) -> Ollama fallback")
         for token in ollama_stream(prompt):
@@ -264,17 +269,20 @@ def find_installed_app(app_name):
 
 def open_app_or_website(query):
     query_lower = query.lower().strip()
-    matches = find_installed_app(query_lower)
-    if len(matches) == 1:
-        name, path = matches[0]
-        try:
-            os.startfile(path)
-            return f"✅ {name} खुल रहा है (installed app)"
-        except Exception as e:
-            return f"⚠️ {name} open nahi hua: {str(e)[:80]}"
-    elif len(matches) > 1:
-        names = [n for n, _ in matches[:5]]
-        return f"🤔 कौन सा {query}? Options: {', '.join(names)}"
+
+    # ✅ Local PC par installed apps search karo
+    if not IS_CLOUD:
+        matches = find_installed_app(query_lower)
+        if len(matches) == 1:
+            name, path = matches[0]
+            try:
+                os.startfile(path)
+                return f"✅ {name} खुल रहा है (installed app)"
+            except Exception as e:
+                return f"⚠️ {name} open nahi hua: {str(e)[:80]}"
+        elif len(matches) > 1:
+            names = [n for n, _ in matches[:5]]
+            return f"🤔 कौन सा {query}? Options: {', '.join(names)}"
 
     websites = {
         "youtube": "https://youtube.com", "google": "https://google.com",
@@ -290,6 +298,8 @@ def open_app_or_website(query):
     }
     for name, url in websites.items():
         if name in query_lower:
+            if IS_CLOUD:
+                return f"🌐 {name.title()} kholo: {url}"
             webbrowser.open(url)
             return f"✅ {name.title()} website खुल रही है"
 
@@ -302,6 +312,13 @@ def execute_command(msg):
         return datetime.datetime.now().strftime("🕐 %I:%M %p")
     if m == "date":
         return datetime.datetime.now().strftime("📅 %B %d, %Y")
+
+    # ✅ Cloud par Windows/system commands block karo
+    if IS_CLOUD and (m.startswith(("open ", "play ", "search ")) or any(k in m for k in ["shutdown", "restart", "lock", "windows media player", "wmp"])):
+        # Sirf website link nikaalne do
+        if m.startswith("open "):
+            return open_app_or_website(m[5:].strip())
+        return "⚠️ Yeh system/app commands sirf local PC par kaam karte hain. Cloud version mein chat, image, aur document analysis kaam karta hai."
 
     if m.startswith("open "):
         query = m[5:].strip()
@@ -530,7 +547,6 @@ def analyze_image():
         return jsonify({"reply": "Image too large. Max 500 KB."}), 413
     encoded_image = base64.b64encode(image_bytes).decode("ascii")
 
-    # Online -> Groq vision; Offline -> Ollama vision
     api_key = os.getenv("GROQ_API_KEY")
     if api_key and is_internet_available():
         url = "https://api.groq.com/openai/v1/chat/completions"
@@ -553,6 +569,9 @@ def analyze_image():
             return jsonify({"reply": result})
         except Exception as exc:
             print(f"Groq vision failed: {exc}")
+
+    if IS_CLOUD:
+        return jsonify({"reply": "⚠️ Cloud vision unavailable. Try again."}), 502
 
     payload = {"model": "qwen3-vl:4b", "stream": False,
                "messages": [{"role": "user", "content": f"Analyze image. Q: {question}", "images": [encoded_image]}]}
@@ -667,7 +686,7 @@ def speak_audio():
         print(f"\n❌ TTS ERROR: {str(exc)}")
         return jsonify({"reply": f"Audio error: {str(exc)[:160]}"}), 502
 
-# ================= EMAIL (PROFESSIONAL) =================
+# ================= EMAIL =================
 def send_otp_email(recipient, otp):
     import smtplib, ssl
     from email.message import EmailMessage
