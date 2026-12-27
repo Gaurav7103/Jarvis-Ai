@@ -9,4 +9,3 @@ openpyxl
 qrcode
 werkzeug
 gunicorn
-libsql-experimental
