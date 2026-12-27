@@ -13,6 +13,13 @@ try:
 except ImportError:
     pass
 
+# Turso Cloud DB support
+try:
+    import libsql_experimental as libsql
+    TURSO_AVAILABLE = True
+except ImportError:
+    TURSO_AVAILABLE = False
+
 BASE_DIR = Path(__file__).resolve().parent
 FRONTEND_DIR = BASE_DIR.parent / "frontend"
 app = Flask(__name__, static_folder=str(FRONTEND_DIR), static_url_path="")
@@ -20,17 +27,21 @@ app.config["SECRET_KEY"] = os.getenv("FLASK_SECRET_KEY", "CHANGE_THIS_SECRET_KEY
 app.config["MAX_CONTENT_LENGTH"] = 100 * 1024 * 1024
 CORS(app)
 
-# ✅ Render Persistent Disk Support
-DATA_DIR = Path("/var/data")
-if DATA_DIR.exists():
-    DB_PATH = DATA_DIR / "jarvis.db"
-else:
-    DB_PATH = BASE_DIR / "jarvis.db"
-
+DB_PATH = BASE_DIR / "jarvis.db"
 IS_CLOUD = os.getenv("RENDER") is not None
 
 
 def connect():
+    url = os.getenv("TURSO_DATABASE_URL")
+    token = os.getenv("TURSO_AUTH_TOKEN")
+    if TURSO_AVAILABLE and url and token:
+        conn = libsql.connect(
+            database=str(BASE_DIR / "local_replica.db"),
+            sync_url=url,
+            auth_token=token
+        )
+        conn.sync()
+        return conn
     conn = sqlite3.connect(str(DB_PATH), timeout=15)
     conn.row_factory = sqlite3.Row
     return conn
@@ -84,8 +95,13 @@ def init_db():
         FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
     )""")
     conn.commit()
+    if TURSO_AVAILABLE and os.getenv("TURSO_DATABASE_URL"):
+        try:
+            conn.sync()
+        except Exception:
+            pass
     conn.close()
-    print(f"✅ Database initialized / migrated at {DB_PATH}")
+    print(f"✅ Database initialized / migrated (Turso: {TURSO_AVAILABLE and bool(os.getenv('TURSO_DATABASE_URL'))})")
 
 
 init_db()
@@ -359,7 +375,11 @@ def save_chat(user, session_id, message, response):
         conn = connect()
         conn.execute("INSERT INTO chat (user, session_id, message, response, timestamp) VALUES (?, ?, ?, ?, ?)",
                      (user, session_id, message, response, datetime.datetime.now()))
-        conn.commit(); conn.close()
+        conn.commit()
+        if TURSO_AVAILABLE and os.getenv("TURSO_DATABASE_URL"):
+            try: conn.sync()
+            except Exception: pass
+        conn.close()
         print(f"💾 SAVED: {message[:30]}...")
         return True
     except Exception as e:
@@ -371,7 +391,11 @@ def save_media_history(user, session_id, media_type, prompt, file_name, response
         conn = connect()
         conn.execute("INSERT INTO media_history (user, session_id, type, prompt, file_name, response, timestamp) VALUES (?, ?, ?, ?, ?, ?, ?)",
                      (user, session_id, media_type, prompt, file_name, response, datetime.datetime.now()))
-        conn.commit(); conn.close()
+        conn.commit()
+        if TURSO_AVAILABLE and os.getenv("TURSO_DATABASE_URL"):
+            try: conn.sync()
+            except Exception: pass
+        conn.close()
         return True
     except Exception as e:
         print(f"❌ MEDIA SAVE ERROR: {e}")
@@ -838,6 +862,9 @@ def login():
         conn.execute("UPDATE users SET password_hash=?, password='' WHERE id=?",
                      (generate_password_hash(password), user["id"]))
         conn.commit()
+        if TURSO_AVAILABLE and os.getenv("TURSO_DATABASE_URL"):
+            try: conn.sync()
+            except Exception: pass
     conn.close()
     if valid:
         return jsonify({"reply": "success", "username": user["username"]})
@@ -865,6 +892,9 @@ def register():
         conn.execute("INSERT INTO users (username, password, email, mobile, password_hash) VALUES (?, '', ?, ?, ?)",
                      (username, email, mobile, generate_password_hash(password)))
         conn.commit()
+        if TURSO_AVAILABLE and os.getenv("TURSO_DATABASE_URL"):
+            try: conn.sync()
+            except Exception: pass
         return jsonify({"reply": "success"})
     except sqlite3.IntegrityError:
         return jsonify({"reply": "Username, email or mobile already registered"}), 409
@@ -917,7 +947,11 @@ def forgot_password_send_otp():
         ON CONFLICT(user_id) DO UPDATE SET otp_hash=excluded.otp_hash, expires_at=excluded.expires_at,
         attempts=0, last_sent_at=excluded.last_sent_at, verified=0, reset_token_hash=NULL""",
         (user["id"], otp_hash, expires, now.isoformat()))
-    conn.commit(); conn.close()
+    conn.commit()
+    if TURSO_AVAILABLE and os.getenv("TURSO_DATABASE_URL"):
+        try: conn.sync()
+        except Exception: pass
+    conn.close()
     masked = email[:2] + "***" + email[email.find("@"):]
     return jsonify({"reply": f"OTP sent to registered email {masked}", "sent": True})
 
@@ -948,12 +982,20 @@ def forgot_password_verify_otp():
     digest = hashlib.sha256(otp.encode()).hexdigest()
     if not secrets.compare_digest(digest, reset["otp_hash"]):
         conn.execute("UPDATE password_resets SET attempts=attempts+1 WHERE user_id=?", (user["id"],))
-        conn.commit(); conn.close()
+        conn.commit()
+        if TURSO_AVAILABLE and os.getenv("TURSO_DATABASE_URL"):
+            try: conn.sync()
+            except Exception: pass
+        conn.close()
         return jsonify({"reply": "Incorrect OTP"}), 400
     token = secrets.token_urlsafe(32)
     token_hash = hashlib.sha256(token.encode()).hexdigest()
     conn.execute("UPDATE password_resets SET verified=1, reset_token_hash=? WHERE user_id=?", (token_hash, user["id"]))
-    conn.commit(); conn.close()
+    conn.commit()
+    if TURSO_AVAILABLE and os.getenv("TURSO_DATABASE_URL"):
+        try: conn.sync()
+        except Exception: pass
+    conn.close()
     return jsonify({"reply": "OTP verified", "reset_token": token})
 
 @app.route("/forgot-password/reset", methods=["POST"])
@@ -987,6 +1029,9 @@ def forgot_password_reset():
     conn.execute("UPDATE users SET password_hash=?, password='' WHERE id=?", (generate_password_hash(password), user["id"]))
     conn.execute("DELETE FROM password_resets WHERE user_id=?", (user["id"],))
     conn.commit()
+    if TURSO_AVAILABLE and os.getenv("TURSO_DATABASE_URL"):
+        try: conn.sync()
+        except Exception: pass
     if user["email"]:
         try:
             send_password_reset_confirmation_email(user["email"], user["username"])
