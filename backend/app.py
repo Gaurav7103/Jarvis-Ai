@@ -13,13 +13,6 @@ try:
 except ImportError:
     pass
 
-# Turso Cloud DB support
-try:
-    import libsql_experimental as libsql
-    TURSO_AVAILABLE = True
-except ImportError:
-    TURSO_AVAILABLE = False
-
 BASE_DIR = Path(__file__).resolve().parent
 FRONTEND_DIR = BASE_DIR.parent / "frontend"
 app = Flask(__name__, static_folder=str(FRONTEND_DIR), static_url_path="")
@@ -31,26 +24,108 @@ DB_PATH = BASE_DIR / "jarvis.db"
 IS_CLOUD = os.getenv("RENDER") is not None
 
 
+# ================= TURSO HTTP / LOCAL SQLITE CONNECTION =================
+class _TursoResult:
+    def __init__(self, data):
+        self._rows = []
+        self._rowcount = 0
+        results = data.get("results", []) if isinstance(data, dict) else []
+        if results:
+            resp = results[0].get("response", {})
+            result = resp.get("result", {})
+            cols = [c.get("name") for c in result.get("cols", [])]
+            rows = result.get("rows", [])
+            for row in rows:
+                vals = []
+                for cell in row:
+                    if isinstance(cell, dict):
+                        v = cell.get("value")
+                        if isinstance(v, dict) and "base64" in v:
+                            vals.append(base64.b64decode(v["base64"]))
+                        else:
+                            vals.append(v)
+                    else:
+                        vals.append(cell)
+                self._rows.append(dict(zip(cols, vals)) if cols else tuple(vals))
+            self._rowcount = len(self._rows)
+
+    def fetchone(self):
+        return self._rows[0] if self._rows else None
+
+    def fetchall(self):
+        return self._rows
+
+    @property
+    def rowcount(self):
+        return self._rowcount
+
+
+class TursoHTTPConn:
+    def __init__(self, base_url, auth_token):
+        self.base_url = base_url.rstrip("/")
+        self.auth_token = auth_token
+
+    def _pipeline(self, stmts):
+        headers = {
+            "Authorization": f"Bearer {self.auth_token}",
+            "Content-Type": "application/json"
+        }
+        body = json.dumps({"requests": stmts}).encode("utf-8")
+        r = requests.post(f"{self.base_url}/v2/pipeline", headers=headers, data=body, timeout=30)
+        r.raise_for_status()
+        return r.json()
+
+    def execute(self, sql, params=None):
+        args = []
+        for p in (params or []):
+            if p is None:
+                args.append({"type": "null"})
+            elif isinstance(p, bool):
+                args.append({"type": "integer", "value": "1" if p else "0"})
+            elif isinstance(p, int):
+                args.append({"type": "integer", "value": str(p)})
+            elif isinstance(p, float):
+                args.append({"type": "float", "value": p})
+            elif isinstance(p, bytes):
+                args.append({"type": "blob", "base64": base64.b64encode(p).decode("ascii")})
+            else:
+                args.append({"type": "text", "value": str(p)})
+        data = self._pipeline([{
+            "type": "execute",
+            "stmt": {"sql": sql, "args": args}
+        }])
+        return _TursoResult(data)
+
+    def commit(self):
+        pass
+
+    def close(self):
+        pass
+
+
 def connect():
     url = os.getenv("TURSO_DATABASE_URL")
     token = os.getenv("TURSO_AUTH_TOKEN")
-    if TURSO_AVAILABLE and url and token:
-        conn = libsql.connect(
-            database=str(BASE_DIR / "local_replica.db"),
-            sync_url=url,
-            auth_token=token
-        )
-        conn.sync()
-        return conn
+    if url and token:
+        http_url = url.replace("libsql://", "https://")
+        return TursoHTTPConn(http_url, token)
     conn = sqlite3.connect(str(DB_PATH), timeout=15)
     conn.row_factory = sqlite3.Row
     return conn
 
 
 def _add_column_if_missing(conn, table, column, definition):
-    columns = [row[1] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()]
-    if column not in columns:
-        conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+    try:
+        res = conn.execute(f"PRAGMA table_info({table})")
+        rows = res.fetchall() if hasattr(res, "fetchall") else []
+        columns = []
+        for r in rows:
+            columns.append(r["name"] if isinstance(r, dict) else r[1])
+        if column not in columns:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+            conn.commit()
+    except Exception:
+        pass
 
 
 def init_db():
@@ -95,13 +170,8 @@ def init_db():
         FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
     )""")
     conn.commit()
-    if TURSO_AVAILABLE and os.getenv("TURSO_DATABASE_URL"):
-        try:
-            conn.sync()
-        except Exception:
-            pass
     conn.close()
-    print(f"✅ Database initialized / migrated (Turso: {TURSO_AVAILABLE and bool(os.getenv('TURSO_DATABASE_URL'))})")
+    print("✅ Database initialized / migrated")
 
 
 init_db()
@@ -375,11 +445,7 @@ def save_chat(user, session_id, message, response):
         conn = connect()
         conn.execute("INSERT INTO chat (user, session_id, message, response, timestamp) VALUES (?, ?, ?, ?, ?)",
                      (user, session_id, message, response, datetime.datetime.now()))
-        conn.commit()
-        if TURSO_AVAILABLE and os.getenv("TURSO_DATABASE_URL"):
-            try: conn.sync()
-            except Exception: pass
-        conn.close()
+        conn.commit(); conn.close()
         print(f"💾 SAVED: {message[:30]}...")
         return True
     except Exception as e:
@@ -391,11 +457,7 @@ def save_media_history(user, session_id, media_type, prompt, file_name, response
         conn = connect()
         conn.execute("INSERT INTO media_history (user, session_id, type, prompt, file_name, response, timestamp) VALUES (?, ?, ?, ?, ?, ?, ?)",
                      (user, session_id, media_type, prompt, file_name, response, datetime.datetime.now()))
-        conn.commit()
-        if TURSO_AVAILABLE and os.getenv("TURSO_DATABASE_URL"):
-            try: conn.sync()
-            except Exception: pass
-        conn.close()
+        conn.commit(); conn.close()
         return True
     except Exception as e:
         print(f"❌ MEDIA SAVE ERROR: {e}")
@@ -856,15 +918,14 @@ def login():
     if not user:
         conn.close()
         return jsonify({"reply": "Invalid Login"}), 401
-    stored_hash = user["password_hash"]
-    valid = check_password_hash(stored_hash, password) if stored_hash else (user["password"] == password)
+    user = dict(user) if not isinstance(user, dict) else user
+    stored_hash = user.get("password_hash")
+    raw_pass = user.get("password", "")
+    valid = check_password_hash(stored_hash, password) if stored_hash else (raw_pass == password)
     if valid and not stored_hash:
         conn.execute("UPDATE users SET password_hash=?, password='' WHERE id=?",
                      (generate_password_hash(password), user["id"]))
         conn.commit()
-        if TURSO_AVAILABLE and os.getenv("TURSO_DATABASE_URL"):
-            try: conn.sync()
-            except Exception: pass
     conn.close()
     if valid:
         return jsonify({"reply": "success", "username": user["username"]})
@@ -892,12 +953,11 @@ def register():
         conn.execute("INSERT INTO users (username, password, email, mobile, password_hash) VALUES (?, '', ?, ?, ?)",
                      (username, email, mobile, generate_password_hash(password)))
         conn.commit()
-        if TURSO_AVAILABLE and os.getenv("TURSO_DATABASE_URL"):
-            try: conn.sync()
-            except Exception: pass
         return jsonify({"reply": "success"})
-    except sqlite3.IntegrityError:
-        return jsonify({"reply": "Username, email or mobile already registered"}), 409
+    except Exception as e:
+        if "UNIQUE" in str(e).upper() or "CONSTRAINT" in str(e).upper():
+            return jsonify({"reply": "Username, email or mobile already registered"}), 409
+        return jsonify({"reply": f"Error: {str(e)[:100]}"}), 500
     finally:
         conn.close()
 
@@ -916,7 +976,8 @@ def forgot_password_send_otp():
     if not user:
         conn.close()
         return jsonify({"reply": "Account not found."}), 404
-    email = user["email"]
+    user = dict(user) if not isinstance(user, dict) else user
+    email = user.get("email")
     if not email:
         conn.close()
         return jsonify({"reply": "This account has no registered email."}), 400
@@ -924,6 +985,7 @@ def forgot_password_send_otp():
     existing = conn.execute("SELECT last_sent_at FROM password_resets WHERE user_id=?", (user["id"],)).fetchone()
     if existing:
         try:
+            existing = dict(existing) if not isinstance(existing, dict) else existing
             last_sent = datetime.datetime.fromisoformat(existing["last_sent_at"])
             if last_sent.tzinfo is None:
                 last_sent = last_sent.replace(tzinfo=datetime.UTC)
@@ -931,7 +993,7 @@ def forgot_password_send_otp():
             if wait > 0:
                 conn.close()
                 return jsonify({"reply": f"Please wait {wait} seconds before requesting another OTP"}), 429
-        except ValueError:
+        except Exception:
             pass
     otp = f"{secrets.randbelow(1000000):06d}"
     otp_hash = hashlib.sha256(otp.encode()).hexdigest()
@@ -947,11 +1009,7 @@ def forgot_password_send_otp():
         ON CONFLICT(user_id) DO UPDATE SET otp_hash=excluded.otp_hash, expires_at=excluded.expires_at,
         attempts=0, last_sent_at=excluded.last_sent_at, verified=0, reset_token_hash=NULL""",
         (user["id"], otp_hash, expires, now.isoformat()))
-    conn.commit()
-    if TURSO_AVAILABLE and os.getenv("TURSO_DATABASE_URL"):
-        try: conn.sync()
-        except Exception: pass
-    conn.close()
+    conn.commit(); conn.close()
     masked = email[:2] + "***" + email[email.find("@"):]
     return jsonify({"reply": f"OTP sent to registered email {masked}", "sent": True})
 
@@ -971,31 +1029,28 @@ def forgot_password_verify_otp():
     if not user:
         conn.close()
         return jsonify({"reply": "Invalid or expired OTP"}), 400
+    user = dict(user) if not isinstance(user, dict) else user
     reset = conn.execute("SELECT * FROM password_resets WHERE user_id=?", (user["id"],)).fetchone()
     now = datetime.datetime.now(datetime.UTC)
-    if not reset or reset["verified"] or now > datetime.datetime.fromisoformat(reset["expires_at"]):
+    if not reset:
         conn.close()
         return jsonify({"reply": "OTP expired. Request a new OTP."}), 400
-    if reset["attempts"] >= 5:
+    reset = dict(reset) if not isinstance(reset, dict) else reset
+    if reset.get("verified") or now > datetime.datetime.fromisoformat(reset["expires_at"]):
+        conn.close()
+        return jsonify({"reply": "OTP expired. Request a new OTP."}), 400
+    if int(reset.get("attempts") or 0) >= 5:
         conn.close()
         return jsonify({"reply": "Too many attempts. Request a new OTP."}), 429
     digest = hashlib.sha256(otp.encode()).hexdigest()
     if not secrets.compare_digest(digest, reset["otp_hash"]):
         conn.execute("UPDATE password_resets SET attempts=attempts+1 WHERE user_id=?", (user["id"],))
-        conn.commit()
-        if TURSO_AVAILABLE and os.getenv("TURSO_DATABASE_URL"):
-            try: conn.sync()
-            except Exception: pass
-        conn.close()
+        conn.commit(); conn.close()
         return jsonify({"reply": "Incorrect OTP"}), 400
     token = secrets.token_urlsafe(32)
     token_hash = hashlib.sha256(token.encode()).hexdigest()
     conn.execute("UPDATE password_resets SET verified=1, reset_token_hash=? WHERE user_id=?", (token_hash, user["id"]))
-    conn.commit()
-    if TURSO_AVAILABLE and os.getenv("TURSO_DATABASE_URL"):
-        try: conn.sync()
-        except Exception: pass
-    conn.close()
+    conn.commit(); conn.close()
     return jsonify({"reply": "OTP verified", "reset_token": token})
 
 @app.route("/forgot-password/reset", methods=["POST"])
@@ -1018,9 +1073,14 @@ def forgot_password_reset():
     if not user:
         conn.close()
         return jsonify({"reply": "Invalid reset request"}), 400
+    user = dict(user) if not isinstance(user, dict) else user
     reset = conn.execute("SELECT * FROM password_resets WHERE user_id=?", (user["id"],)).fetchone()
     token_hash = hashlib.sha256(token.encode()).hexdigest()
-    if not reset or not reset["verified"] or not reset["reset_token_hash"] or not secrets.compare_digest(token_hash, reset["reset_token_hash"]):
+    if not reset:
+        conn.close()
+        return jsonify({"reply": "Reset session invalid. Verify OTP again."}), 400
+    reset = dict(reset) if not isinstance(reset, dict) else reset
+    if not reset.get("verified") or not reset.get("reset_token_hash") or not secrets.compare_digest(token_hash, reset["reset_token_hash"]):
         conn.close()
         return jsonify({"reply": "Reset session invalid. Verify OTP again."}), 400
     if datetime.datetime.now(datetime.UTC) > datetime.datetime.fromisoformat(reset["expires_at"]):
@@ -1029,10 +1089,7 @@ def forgot_password_reset():
     conn.execute("UPDATE users SET password_hash=?, password='' WHERE id=?", (generate_password_hash(password), user["id"]))
     conn.execute("DELETE FROM password_resets WHERE user_id=?", (user["id"],))
     conn.commit()
-    if TURSO_AVAILABLE and os.getenv("TURSO_DATABASE_URL"):
-        try: conn.sync()
-        except Exception: pass
-    if user["email"]:
+    if user.get("email"):
         try:
             send_password_reset_confirmation_email(user["email"], user["username"])
         except Exception as exc:
@@ -1044,21 +1101,25 @@ def forgot_password_reset():
 def history():
     user = request.args.get("user", "guest")
     conn = connect()
-    c = conn.cursor()
-    c.execute("SELECT id, session_id, message, response, timestamp FROM chat WHERE user=? ORDER BY id DESC LIMIT 50", (user,))
-    rows = c.fetchall()
+    rows = conn.execute("SELECT id, session_id, message, response, timestamp FROM chat WHERE user=? ORDER BY id DESC LIMIT 50", (user,)).fetchall()
     conn.close()
-    return jsonify({"data": [{"id": r[0], "session_id": r[1], "message": r[2], "response": r[3]} for r in rows]})
+    out = []
+    for r in rows:
+        d = dict(r) if not isinstance(r, dict) else r
+        out.append({"id": d.get("id"), "session_id": d.get("session_id"), "message": d.get("message"), "response": d.get("response")})
+    return jsonify({"data": out})
 
 @app.route("/media-history")
 def media_history():
     user = request.args.get("user", "guest")
     conn = connect()
-    c = conn.cursor()
-    c.execute("SELECT id, type, prompt, file_name, response, timestamp FROM media_history WHERE user=? ORDER BY id DESC LIMIT 50", (user,))
-    rows = c.fetchall()
+    rows = conn.execute("SELECT id, type, prompt, file_name, response, timestamp FROM media_history WHERE user=? ORDER BY id DESC LIMIT 50", (user,)).fetchall()
     conn.close()
-    return jsonify({"data": [{"id": r[0], "type": r[1], "prompt": r[2], "file_name": r[3], "response": r[4]} for r in rows]})
+    out = []
+    for r in rows:
+        d = dict(r) if not isinstance(r, dict) else r
+        out.append({"id": d.get("id"), "type": d.get("type"), "prompt": d.get("prompt"), "file_name": d.get("file_name"), "response": d.get("response")})
+    return jsonify({"data": out})
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 5000))
