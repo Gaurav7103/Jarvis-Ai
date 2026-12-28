@@ -1,7 +1,7 @@
 from flask import Flask, request, jsonify, send_from_directory, Response, stream_with_context
 from flask_cors import CORS
 import os, subprocess, webbrowser, datetime, json, requests, time
-import tempfile, sqlite3, io, base64, urllib.parse, random
+import tempfile, sqlite3, io, base64, urllib.parse, random, shutil
 from pathlib import Path
 from collections import defaultdict
 from email.utils import formataddr
@@ -463,10 +463,85 @@ def save_media_history(user, session_id, media_type, prompt, file_name, response
         print(f"❌ MEDIA SAVE ERROR: {e}")
         return False
 
-# ================= FILE READER =================
+# ================= FILE READER & VIDEO HELPERS =================
 ALLOWED_IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".bmp"}
 ALLOWED_DOC_EXTENSIONS = {".pdf", ".txt", ".md", ".docx", ".xlsx", ".csv",
-                          ".py", ".js", ".html", ".css", ".json", ".zip"}
+                          ".py", ".js", ".html", ".css", ".json", ".zip",
+                          ".mp4", ".mov", ".mkv", ".webm", ".avi"}
+
+def _get_ffmpeg_bin():
+    try:
+        import imageio_ffmpeg
+        return imageio_ffmpeg.get_ffmpeg_exe()
+    except Exception:
+        return shutil.which("ffmpeg") or "ffmpeg"
+
+def extract_audio_from_video(video_bytes, filename):
+    ffmpeg_bin = _get_ffmpeg_bin()
+    with tempfile.NamedTemporaryFile(delete=False, suffix=Path(filename).suffix) as vf:
+        vf.write(video_bytes)
+        video_path = vf.name
+    audio_path = video_path + ".mp3"
+    try:
+        subprocess.run(
+            [ffmpeg_bin, "-y", "-i", video_path, "-vn", "-acodec", "libmp3lame", "-ar", "16000", "-ac", "1", audio_path],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60
+        )
+        if os.path.exists(audio_path) and os.path.getsize(audio_path) > 1024:
+            with open(audio_path, "rb") as f:
+                return f.read()
+    except Exception as e:
+        print(f"⚠️ Audio extract failed: {e}")
+    finally:
+        for p in (video_path, audio_path):
+            try:
+                if os.path.exists(p): os.unlink(p)
+            except Exception:
+                pass
+    return None
+
+def extract_video_frames(video_bytes, filename, num_frames=3):
+    ffmpeg_bin = _get_ffmpeg_bin()
+    with tempfile.NamedTemporaryFile(delete=False, suffix=Path(filename).suffix) as vf:
+        vf.write(video_bytes)
+        video_path = vf.name
+    frame_dir = tempfile.mkdtemp()
+    frames = []
+    try:
+        subprocess.run(
+            [ffmpeg_bin, "-y", "-i", video_path, "-vf", f"fps=1/{max(1, num_frames)},scale=640:-1", os.path.join(frame_dir, "frame_%02d.jpg")],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60
+        )
+        for fn in sorted(os.listdir(frame_dir)):
+            if fn.endswith(".jpg"):
+                with open(os.path.join(frame_dir, fn), "rb") as f:
+                    frames.append(base64.b64encode(f.read()).decode("ascii"))
+                if len(frames) >= 3:
+                    break
+    except Exception as e:
+        print(f"⚠️ Frame extract failed: {e}")
+    finally:
+        try: os.unlink(video_path)
+        except Exception: pass
+        shutil.rmtree(frame_dir, ignore_errors=True)
+    return frames
+
+def transcribe_audio_groq(audio_bytes):
+    api_key = os.getenv("GROQ_API_KEY")
+    if not api_key:
+        return ""
+    url = "https://api.groq.com/openai/v1/audio/transcriptions"
+    headers = {"Authorization": f"Bearer {api_key}"}
+    files = {"file": ("audio.mp3", audio_bytes, "audio/mpeg")}
+    data = {"model": "whisper-large-v3-turbo", "language": "hi"}
+    try:
+        r = requests.post(url, headers=headers, files=files, data=data, timeout=60)
+        if r.status_code == 200:
+            return r.json().get("text", "").strip()
+        print(f"Whisper status {r.status_code}: {r.text[:200]}")
+    except Exception as e:
+        print(f"Whisper error: {e}")
+    return ""
 
 def extract_text_from_file(file_bytes, filename):
     ext = Path(filename).suffix.lower()
@@ -544,17 +619,14 @@ def chat_stream():
     if not question:
         return Response("", mimetype="text/plain")
 
-    # 1) System commands: execute karo, lekin DB history mein save mat karo
     cmd_response = execute_command(question)
     if cmd_response:
         def gen_cmd():
             yield cmd_response
-            # ✅ Commands ko DB aur memory mein save nahi karenge
+            # Commands DB history me save nahi honge
         return Response(stream_with_context(gen_cmd()), mimetype="text/plain")
 
     context = get_conversation_context(session_id, 20)
-    
-    # 2) Accuracy & Logic prompt rules
     accuracy_rule = (
         "CRITICAL RULES:\n"
         "1. Be 100% accurate with mathematics, numbers, logic, and calculations. Verify before answering.\n"
@@ -617,7 +689,50 @@ def analyze_document():
     file_bytes = uploaded.read()
     if len(file_bytes) > 50 * 1024 * 1024:
         return jsonify({"reply": "File is too large. Max 50 MB."}), 413
+
     try:
+        # 🎥 Video file check
+        if ext in {".mp4", ".mov", ".mkv", ".webm", ".avi"}:
+            audio_bytes = extract_audio_from_video(file_bytes, safe_name)
+            transcript = transcribe_audio_groq(audio_bytes) if audio_bytes else ""
+            frames = extract_video_frames(file_bytes, safe_name)
+            video_context = ""
+            if transcript:
+                video_context += f"\n[Video Audio Transcript]:\n{transcript[:12000]}\n"
+            if frames:
+                api_key = os.getenv("GROQ_API_KEY")
+                if api_key:
+                    try:
+                        v_url = "https://api.groq.com/openai/v1/chat/completions"
+                        v_headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+                        v_payload = {
+                            "model": VISION_MODEL_NAME,
+                            "messages": [{
+                                "role": "user",
+                                "content": [
+                                    {"type": "text", "text": "Describe this video frame in detail."},
+                                    {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{frames[0]}"}}
+                                ]
+                            }],
+                            "max_tokens": 400
+                        }
+                        vr = requests.post(v_url, headers=v_headers, json=v_payload, timeout=(5, 60))
+                        if vr.status_code == 200:
+                            desc = vr.json()["choices"][0]["message"]["content"].strip()
+                            video_context += f"\n[Video Visual Frame Description]:\n{desc}\n"
+                    except Exception as ve:
+                        print(f"Video vision error: {ve}")
+            if not video_context:
+                return jsonify({"reply": "Video me koi audio ya readable frame nahi mila."}), 422
+            prompt = f"Video '{safe_name}' content:\n{video_context}\n\nQuestion: {question}\nAnswer in detail accurately:"
+            answer = ""
+            for token in groq_stream(prompt):
+                answer += token
+            save_chat(user, session_id, f"🎥 Video: {safe_name} (Q: {question})", answer)
+            save_media_history(user, session_id, "video", question, safe_name, answer)
+            return jsonify({"reply": answer})
+
+        # 📄 Normal Document
         extracted_text = extract_text_from_file(file_bytes, safe_name)
         if not extracted_text:
             return jsonify({"reply": "No readable text found."}), 422
