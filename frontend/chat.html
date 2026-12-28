@@ -175,11 +175,11 @@ button,textarea,select{font:inherit}button{cursor:pointer;color:inherit;border:0
 <main class="main" id="mainArea">
   <header class="header">
     <div class="header-left">
-      <button class="icon-btn" onclick="toggleSidebar()">☰</button>
+      <button class="icon-btn" onclick="toggleSidebar()">â˜°</button>
       <span class="header-title">SAMYRA AI</span>
       <span class="header-badge">Assistant</span>
     </div>
-    <button class="icon-btn" onclick="toggleSettings()">⚙</button>
+    <button class="icon-btn" onclick="toggleSettings()">âš™</button>
   </header>
 
   <section class="chat" id="chat"></section>
@@ -197,18 +197,17 @@ button,textarea,select{font:inherit}button{cursor:pointer;color:inherit;border:0
     <div class="attach-chip" id="attachChip">
       <span class="name" id="attachName"></span>
       <span class="size" id="attachSize"></span>
-      <button class="remove" onclick="clearAttachment()">✕</button>
+      <button class="remove" onclick="clearAttachment()">âœ•</button>
     </div>
     <div class="upload-bar" id="uploadBar"><div class="upload-bar-fill" id="uploadFill"></div></div>
     <div class="composer-row">
-      <button class="icon-action" onclick="chooseFile('document')" title="Attach Document">📎</button>
-      <button class="icon-action" onclick="chooseFile('image')" title="Attach Image">🖼</button>
+      <button class="icon-action" onclick="chooseFile()" title="Attach any file" aria-label="Attach file">ï¼‹</button>
       <div style="flex:1;min-width:0">
         <div class="mic-line" id="micLine">Listening...</div>
         <textarea id="input" rows="1" placeholder="Message SAMYRA AI..."></textarea>
       </div>
-      <button class="icon-action" id="micBtn" onclick="startMic()" title="Voice Input">🎙</button>
-      <button class="icon-action send-btn" id="sendBtn" onclick="handleSendOrStop()" title="Send">↑</button>
+      <button class="icon-action" id="micBtn" onclick="startMic()" title="Voice Input">ðŸŽ™</button>
+      <button class="icon-action send-btn" id="sendBtn" onclick="handleSendOrStop()" title="Send">â†‘</button>
     </div>
     <input id="fileInput" type="file" style="display:none">
   </div></div>
@@ -393,17 +392,42 @@ function updateVoiceButton(){ document.getElementById("voiceToggleBtn").textCont
 function toggleVoiceReply(){ voiceReplyEnabled=!voiceReplyEnabled; localStorage.setItem("voiceReply",String(voiceReplyEnabled)); updateVoiceButton(); if(!voiceReplyEnabled) speechSynthesis.cancel(); }
 function populateVoices(){ if(!("speechSynthesis" in window)) return; const s=document.getElementById("speechVoice"); const add=()=>{ const v=speechSynthesis.getVoices(); s.innerHTML='<option value="auto">Auto</option>'; v.filter(x=>/hi|en-IN|mr/i.test(x.lang)).forEach(x=>{ const o=document.createElement("option"); o.value=x.name; o.textContent=x.name; s.appendChild(o); }); }; add(); speechSynthesis.onvoiceschanged=add; }
 function speakText(text){ if(!voiceReplyEnabled||!("speechSynthesis" in window)||!text) return; speechSynthesis.cancel(); const clean=String(text).replace(/```[\s\S]*?```/g,"Code block.").replace(/[#*_`>\[\]()]/g," ").trim().slice(0,3000); if(!clean) return; const u=new SpeechSynthesisUtterance(clean); u.lang=document.getElementById("voiceLanguage").value; speechSynthesis.speak(u); }
-function stopGeneration(){ if(currentController){ currentController.abort(); currentController=null; } isSending=false; sendBtn.textContent="↑"; sendBtn.classList.remove("stop"); setTaskStatus(""); }
+function stopGeneration(){ if(currentController){ currentController.abort(); currentController=null; } isSending=false; sendBtn.textContent="â†‘"; sendBtn.classList.remove("stop"); setTaskStatus(""); }
 function handleSendOrStop(){ isSending?stopGeneration():sendMessage(); }
 function smartMatchCommand(s){ const t=s.toLowerCase().replace(/[.,!?]/g," ").trim(); const rules=[[/^(please )?(open|start|launch) (notepad|note pad)$/,"open notepad"],[/^(please )?(open|start|launch) (calculator|calc)$/,"open calculator"],[/^(please )?(open|start|launch) (cmd|command prompt)$/,"open cmd"],[/^(what is the )?time( now)?$/,"time"],[/^(what is the )?date(today)?$/,"date"],[/^lock (my )?(pc|computer|screen)$/,"lock"]]; for(const [re,cmd] of rules) if(re.test(t)) return cmd; return null; }
 
-function chooseFile(kind){ attachedFile=null; fileInput.value=""; fileInput.accept=kind==="image"?"image/*":".pdf,.txt,.md,.docx,.xlsx,.csv,.py,.js,.html,.css,.json,.zip"; fileInput.dataset.kind=kind; fileInput.click(); }
+function chooseFile(){
+  attachedFile=null;
+  fileInput.value="";
+  fileInput.accept="image/*,video/*,.pdf,.txt,.md,.doc,.docx,.xls,.xlsx,.csv,.py,.js,.html,.css,.json,.zip,.ppt,.pptx";
+  fileInput.click();
+}
 fileInput.addEventListener("change", e=>{
-  const f=e.target.files[0]; if(!f) return; const kind=fileInput.dataset.kind, sizeMB=(f.size/(1024*1024)).toFixed(2);
-  if(kind==="image"&&f.size>MAX_IMG){ showToast("Image max 500 KB"); fileInput.value=""; return; }
-  if(kind==="document"&&f.size>(f.name.endsWith(".zip")?MAX_ZIP:MAX_DOC)){ showToast("File max 50 MB"); fileInput.value=""; return; }
-  attachedFile={file:f,kind}; document.getElementById("attachChip").classList.add("show");
-  document.getElementById("attachName").textContent=f.name; document.getElementById("attachSize").textContent=sizeMB+" MB";
+  const f=e.target.files[0];
+  if(!f) return;
+  const name=f.name.toLowerCase();
+  const sizeMB=(f.size/(1024*1024)).toFixed(2);
+  let kind="document";
+  const isImage=f.type.startsWith("image/")||/\.(png|jpe?g|webp|bmp|gif|heic|heif)$/i.test(name);
+  const isVideo=f.type.startsWith("video/")||/\.(mp4|mov|mkv|webm|avi|m4v)$/i.test(name);
+  const isZip=/\.zip$/i.test(name);
+  if(isImage){
+    kind="image";
+    if(f.size>MAX_IMG){ showToast(`Image too large. Max 500 KB (yours: ${sizeMB} MB)`); fileInput.value=""; return; }
+  }else if(isVideo){
+    kind="video";
+    if(f.size>MAX_DOC){ showToast(`Video too large. Max 50 MB (yours: ${sizeMB} MB)`); fileInput.value=""; return; }
+  }else if(isZip){
+    kind="document";
+    if(f.size>MAX_ZIP){ showToast(`ZIP too large. Max 50 MB (yours: ${sizeMB} MB)`); fileInput.value=""; return; }
+  }else{
+    kind="document";
+    if(f.size>MAX_DOC){ showToast(`File too large. Max 50 MB (yours: ${sizeMB} MB)`); fileInput.value=""; return; }
+  }
+  attachedFile={file:f,kind};
+  document.getElementById("attachChip").classList.add("show");
+  document.getElementById("attachName").textContent=(kind==="image"?"ðŸ–¼ ":kind==="video"?"ðŸŽ¥ ":"ðŸ“„ ")+f.name;
+  document.getElementById("attachSize").textContent=sizeMB+" MB";
 });
 function clearAttachment(){ attachedFile=null; fileInput.value=""; document.getElementById("attachChip").classList.remove("show"); document.getElementById("uploadBar").classList.remove("show"); }
 
@@ -430,23 +454,23 @@ async function sendMessage(forcedText=null){
     document.getElementById("sessionText").textContent = "Session " + session.slice(-6);
     sessionMsgCount = 0;
     chat.innerHTML = "";
-    showToast("50 chat limit reached — started a new chat");
+    showToast("50 chat limit reached â€” started a new chat");
   }
 
   if(attachedFile){
-    const {file,kind}=attachedFile, question=text||(kind==="image"?"Describe this image.":"Summarize this file.");
-    isSending=true; sendBtn.textContent="■"; sendBtn.classList.add("stop");
-    addMsg("**"+file.name+"** — "+question,"user"); textarea.value="";
+    const {file,kind}=attachedFile, question=text||(kind==="image"?"Describe this image.":kind==="video"?"Summarize this video.":"Summarize this file.");
+    isSending=true; sendBtn.textContent="â– "; sendBtn.classList.add("stop");
+    addMsg("**"+file.name+"** â€” "+question,"user"); textarea.value="";
     const bot=addMsg("Uploading...","bot");
     try{ const endpoint=kind==="image"?"/api/analyze-image":"/api/analyze-document"; const data=await uploadFileWithProgress(file,endpoint,question); bot.querySelector(".text").innerHTML=renderText(data.reply||"No response"); speakText(data.reply||""); sessionMsgCount++; await loadHistory(); await loadImageHistory(); }
     catch(err){ bot.querySelector(".text").textContent="Error: "+err.message; }
-    finally{ clearAttachment(); isSending=false; sendBtn.textContent="↑"; sendBtn.classList.remove("stop"); setTaskStatus(""); }
+    finally{ clearAttachment(); isSending=false; sendBtn.textContent="â†‘"; sendBtn.classList.remove("stop"); setTaskStatus(""); }
     return;
   }
 
   const imgMatch=/^(generate|create|make|banao|bana do|draw)\s+(an?\s+)?image\s+(of\s+)?(.+)/i.exec(text);
   if(imgMatch){
-    const prompt=(imgMatch[4]||text).trim(); isSending=true; sendBtn.textContent="■"; sendBtn.classList.add("stop");
+    const prompt=(imgMatch[4]||text).trim(); isSending=true; sendBtn.textContent="â– "; sendBtn.classList.add("stop");
     addMsg("Generate image: "+prompt,"user"); textarea.value="";
     const bot=addMsg("Generating image...","bot");
     bot.querySelector(".text").innerHTML=`<div>Generating image...</div><div style="height:6px;background:var(--line);border-radius:4px;overflow:hidden;margin-top:6px;"><div id="genFill" style="height:100%;width:0%;background:var(--accent);transition:width .3s;"></div></div><div id="genPct" style="font-size:11px;color:var(--muted);margin-top:4px;">0%</div>`;
@@ -463,11 +487,11 @@ async function sendMessage(forcedText=null){
         await loadImageHistory();
       } else { bot.querySelector(".text").innerHTML=renderText("Failed: "+(data.reply||"Image generation error")); }
     } catch(e){ clearInterval(timer); bot.querySelector(".text").textContent="Image generation error"; }
-    finally{ isSending=false; sendBtn.textContent="↑"; sendBtn.classList.remove("stop"); }
+    finally{ isSending=false; sendBtn.textContent="â†‘"; sendBtn.classList.remove("stop"); }
     return;
   }
 
-  isSending=true; sendBtn.textContent="■"; sendBtn.classList.add("stop");
+  isSending=true; sendBtn.textContent="â– "; sendBtn.classList.add("stop");
   addMsg(text,"user"); textarea.value=""; textarea.style.height="auto";
   const command=smartMatchCommand(text); setTaskStatus(command?"Executing: "+command:"Samyra is thinking...");
   const bot=addMsg("...","bot");
@@ -485,7 +509,7 @@ async function sendMessage(forcedText=null){
     if(!command) sessionMsgCount++;
     await loadHistory();
   }catch(err){ if(err.name==="AbortError") bot.querySelector(".text").textContent="Stopped."; else bot.querySelector(".text").textContent="Connection error. Check backend."; setTaskStatus(""); }
-  finally{ isSending=false; currentController=null; sendBtn.textContent="↑"; sendBtn.classList.remove("stop"); }
+  finally{ isSending=false; currentController=null; sendBtn.textContent="â†‘"; sendBtn.classList.remove("stop"); }
 }
 
 function startMic(){
