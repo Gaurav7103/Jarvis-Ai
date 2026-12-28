@@ -544,29 +544,37 @@ def chat_stream():
     if not question:
         return Response("", mimetype="text/plain")
 
+    # 1) System commands: execute karo, lekin DB history mein save mat karo
     cmd_response = execute_command(question)
     if cmd_response:
         def gen_cmd():
             yield cmd_response
-            save_chat(user, session_id, question, cmd_response)
-            add_to_memory(session_id, question, cmd_response)
+            # ✅ Commands ko DB aur memory mein save nahi karenge
         return Response(stream_with_context(gen_cmd()), mimetype="text/plain")
 
     context = get_conversation_context(session_id, 20)
+    
+    # 2) Accuracy & Logic prompt rules
+    accuracy_rule = (
+        "CRITICAL RULES:\n"
+        "1. Be 100% accurate with mathematics, numbers, logic, and calculations. Verify before answering.\n"
+        "2. Never guess or hallucinate RTO codes, government facts, dates, or numbers. If unsure, clearly say so and advise checking official sources.\n"
+        "3. Always give clean, bug-free, working code when asked.\n"
+        "4. Reply naturally in Hinglish with COMPLETE and DETAILED answers (minimum 4-5 sentences)."
+    )
+
     if context:
         prompt = f"""You are Samyra, a friendly Hindi-English bilingual AI assistant.
+{accuracy_rule}
 
 Previous conversation:
 {context}
-
-Give COMPLETE and DETAILED answers (minimum 4-5 sentences). Use Hinglish naturally.
 
 User: {question}
 Samyra:"""
     else:
         prompt = f"""You are Samyra, a friendly Hindi-English bilingual AI assistant.
-
-Give COMPLETE and DETAILED answers (minimum 4-5 sentences). Use Hinglish naturally.
+{accuracy_rule}
 
 User: {question}
 Samyra:"""
@@ -613,7 +621,7 @@ def analyze_document():
         extracted_text = extract_text_from_file(file_bytes, safe_name)
         if not extracted_text:
             return jsonify({"reply": "No readable text found."}), 422
-        prompt = f"File '{safe_name}' content:\n{extracted_text[:15000]}\n\nQuestion: {question}\nAnswer in detail:"
+        prompt = f"File '{safe_name}' content:\n{extracted_text[:15000]}\n\nQuestion: {question}\nAnswer in detail and accurately:"
         answer = ""
         for token in groq_stream(prompt):
             answer += token
