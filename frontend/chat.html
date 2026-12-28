@@ -37,6 +37,8 @@ button,textarea,select{font:inherit}button{cursor:pointer;color:inherit;border:0
 .section-label{color:var(--muted);font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.6px;padding:14px 10px 6px}
 .history{overflow:auto;flex:1}
 .history-item{font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block}
+.sidebar-backdrop{display:none;position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:25}
+.sidebar-backdrop.show{display:block}
 .main{flex:1;min-width:0;display:flex;flex-direction:column;position:relative}
 .header{height:56px;display:flex;align-items:center;justify-content:space-between;padding:0 18px;border-bottom:1px solid var(--line);background:var(--bg);z-index:10}
 .header-left{display:flex;align-items:center;gap:10px}
@@ -119,7 +121,7 @@ button,textarea,select{font:inherit}button{cursor:pointer;color:inherit;border:0
 #resizeHandle{width:3px;cursor:col-resize;background:transparent;transition:.2s}
 #resizeHandle:hover{background:var(--accent)}
 @media(max-width:700px){
-  .sidebar{position:fixed;left:0;top:0;bottom:0;width:260px;transform:translateX(-100%)}
+  .sidebar{position:fixed;left:0;top:0;bottom:0;width:260px;transform:translateX(-100%);transition:transform .25s ease;box-shadow:10px 0 30px rgba(0,0,0,.5)}
   .sidebar.open{transform:translateX(0)}
   .sidebar.hide{width:260px!important;min-width:0;padding:16px 12px;overflow:visible;border-right:1px solid var(--line);transform:translateX(-100%)}
   .main{width:100%}
@@ -167,6 +169,7 @@ button,textarea,select{font:inherit}button{cursor:pointer;color:inherit;border:0
   <div class="history" id="imageHistoryBox">Loading...</div>
   <button class="side-btn" onclick="toggleSettings()" style="margin-top:auto;">Settings</button>
 </aside>
+<div class="sidebar-backdrop" id="sidebarBackdrop" onclick="closeOverlays()"></div>
 <div id="resizeHandle"></div>
 
 <main class="main" id="mainArea">
@@ -261,6 +264,7 @@ const micBtn = document.getElementById("micBtn");
 const fileInput = document.getElementById("fileInput");
 const sidebar = document.getElementById("sidebar");
 const settingsPanel = document.getElementById("settingsPanel");
+const sidebarBackdrop = document.getElementById("sidebarBackdrop");
 
 let session = localStorage.getItem("session") || String(Date.now());
 let currentUser = localStorage.getItem("user") || "Guest";
@@ -286,8 +290,30 @@ function renderText(raw){ const safe=escapeHtml(raw); if(window.marked){ try{ re
 
 const BOT_SVG = `<svg class="bot-avatar" viewBox="0 0 400 400" xmlns="http://www.w3.org/2000/svg"><defs><radialGradient id="orbGrad2" cx="35%" cy="30%" r="70%"><stop offset="0%" stop-color="#a855f7"/><stop offset="45%" stop-color="#3b82f6"/><stop offset="100%" stop-color="#0f172a"/></radialGradient><linearGradient id="ringGrad2" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#00d4ff"/><stop offset="100%" stop-color="#10a37f"/></linearGradient></defs><rect width="400" height="400" rx="90" fill="#09090b"/><circle cx="200" cy="200" r="110" fill="url(#orbGrad2)" opacity="0.9"/><ellipse cx="200" cy="200" rx="140" ry="50" fill="none" stroke="url(#ringGrad2)" stroke-width="6" transform="rotate(-25 200 200)"/><ellipse cx="200" cy="200" rx="140" ry="50" fill="none" stroke="#ffffff" stroke-width="2" opacity="0.4" transform="rotate(35 200 200)"/><circle cx="310" cy="140" r="8" fill="#00d4ff"/></svg>`;
 
-function closeOverlays() {
-  if (window.innerWidth <= 700) sidebar.classList.remove("open");
+function toggleSidebar(){
+  if(window.innerWidth <= 700){
+    const isOpen = sidebar.classList.toggle("open");
+    sidebar.classList.toggle("hide", !isOpen);
+    sidebarBackdrop.classList.toggle("show", isOpen);
+    settingsPanel.classList.remove("open");
+  } else {
+    sidebar.classList.toggle("hide");
+  }
+}
+function toggleSettings(){
+  settingsPanel.classList.toggle("open");
+  if(window.innerWidth <= 700 && settingsPanel.classList.contains("open")){
+    sidebar.classList.remove("open");
+    sidebar.classList.add("hide");
+    sidebarBackdrop.classList.remove("show");
+  }
+}
+function closeOverlays(){
+  if(window.innerWidth <= 700){
+    sidebar.classList.remove("open");
+    sidebar.classList.add("hide");
+    sidebarBackdrop.classList.remove("show");
+  }
   settingsPanel.classList.remove("open");
 }
 document.addEventListener("click", (e) => {
@@ -398,7 +424,6 @@ async function sendMessage(forcedText=null){
   if(!text&&!attachedFile) return;
   closeOverlays();
 
-  // Enforce 50 message quota per session -> auto new chat if exceeded
   if(sessionMsgCount >= CHAT_LIMIT) {
     session = String(Date.now());
     localStorage.setItem("session", session);
@@ -442,7 +467,6 @@ async function sendMessage(forcedText=null){
     return;
   }
 
-  // Normal chat
   isSending=true; sendBtn.textContent="■"; sendBtn.classList.add("stop");
   addMsg(text,"user"); textarea.value=""; textarea.style.height="auto";
   const command=smartMatchCommand(text); setTaskStatus(command?"Executing: "+command:"Samyra is thinking...");
@@ -533,13 +557,11 @@ async function loadImageHistory(){
   }catch(e){ document.getElementById("imageHistoryBox").textContent="Unavailable"; }
 }
 
-function newChat(){ if(isSending) stopGeneration(); chat.innerHTML=""; session=String(Date.now()); localStorage.setItem("session",session); document.getElementById("sessionText").textContent="Session "+session.slice(-6); sessionMsgCount=0; setTaskStatus(""); showWelcome(); textarea.focus(); }
+function newChat(){ if(isSending) stopGeneration(); chat.innerHTML=""; session=String(Date.now()); localStorage.setItem("session",session); document.getElementById("sessionText").textContent="Session "+session.slice(-6); sessionMsgCount=0; setTaskStatus(""); showWelcome(); closeOverlays(); textarea.focus(); }
 function showWelcome(){ chat.innerHTML=`<div class="welcome-box"><svg viewBox="0 0 400 400" xmlns="http://www.w3.org/2000/svg"><defs><radialGradient id="orbGrad3" cx="35%" cy="30%" r="70%"><stop offset="0%" stop-color="#a855f7"/><stop offset="45%" stop-color="#3b82f6"/><stop offset="100%" stop-color="#0f172a"/></radialGradient><linearGradient id="ringGrad3" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#00d4ff"/><stop offset="100%" stop-color="#10a37f"/></linearGradient></defs><rect width="400" height="400" rx="90" fill="#09090b"/><circle cx="200" cy="200" r="110" fill="url(#orbGrad3)" opacity="0.9"/><ellipse cx="200" cy="200" rx="140" ry="50" fill="none" stroke="url(#ringGrad3)" stroke-width="6" transform="rotate(-25 200 200)"/><ellipse cx="200" cy="200" rx="140" ry="50" fill="none" stroke="#ffffff" stroke-width="2" opacity="0.4" transform="rotate(35 200 200)"/><circle cx="310" cy="140" r="8" fill="#00d4ff"/><text x="200" y="355" font-family="Arial" font-size="26" font-weight="bold" fill="#fff" text-anchor="middle" letter-spacing="5">SAMYRA AI</text></svg><h2>How can I help you today?</h2><p>Ask a question, upload a document, or generate an image.</p></div>`; }
 function switchMode(mode){ currentMode=mode; const imgPanel=document.getElementById("imageGenPanel"), composer=document.querySelector(".composer-wrap"); if(mode==="image"){ chat.style.display="none"; imgPanel.style.display="flex"; composer.style.display="none"; } else { imgPanel.style.display="none"; chat.style.display="flex"; composer.style.display="flex"; } }
 async function createImage(){ const prompt=document.getElementById("imgPrompt").value.trim(); if(!prompt) return; const resBox=document.getElementById("imageResult"); resBox.innerHTML="Generating..."; try{ const res=await fetch(`${API}/api/generate-image`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({prompt,user:currentUser,session})}); const data=await res.json(); if(res.ok){ resBox.innerHTML=`<img src="data:image/jpeg;base64,${data.image_base64}" style="max-width:100%;max-height:400px;border-radius:10px;"><br><a href="data:image/jpeg;base64,${data.image_base64}" download="samyra.jpg" style="display:inline-block;margin-top:10px;padding:8px 16px;background:var(--accent);color:#fff;text-decoration:none;border-radius:6px;font-size:12px;">Download</a>`; await loadImageHistory(); } else resBox.textContent=data.reply; }catch(e){ resBox.textContent="Error"; } }
 function clearAllChat(){ if(confirm("Clear current chat?")){ chat.innerHTML=""; showWelcome(); } }
-function toggleSidebar(){ sidebar.classList.toggle("open"); sidebar.classList.toggle("hide"); }
-function toggleSettings(){ settingsPanel.classList.toggle("open"); }
 function logout(){ if(confirm("Logout?")){ localStorage.removeItem("user"); localStorage.removeItem("session"); location.href="/loginpage"; } }
 function saveBlob(blob,name){ const a=document.createElement("a"), url=URL.createObjectURL(blob); a.href=url; a.download=name; a.click(); setTimeout(()=>URL.revokeObjectURL(url),1000); }
 function downloadChatTXT(){ const txt=[...document.querySelectorAll(".msg")].map(m=>(m.classList.contains("user")?"YOU:\n":"SAMYRA:\n")+m.querySelector(".text").innerText).join("\n\n---\n\n"); saveBlob(new Blob([txt],{type:"text/plain"}),"samyra_chat.txt"); }
